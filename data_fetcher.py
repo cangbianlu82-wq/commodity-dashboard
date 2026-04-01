@@ -1,0 +1,209 @@
+"""
+大宗商品数据获取模块
+支持：原油、粮食、化肥、贵金属、LME金属等
+数据源：Yahoo Finance
+"""
+
+import yfinance as yf
+import pandas as pd
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
+import requests
+
+# 商品代码映射（Yahoo Finance期货代码）
+COMMODITY_SYMBOLS = {
+    # 原油
+    "Brent原油": "BZ=F",
+    "WTI原油": "CL=F",
+    "天然气": "NG=F",
+    "取暖油": "HO=F",
+    "汽油": "RB=F",
+    
+    # 贵金属
+    "黄金": "GC=F",
+    "白银": "SI=F",
+    "铂金": "PL=F",
+    "钯金": "PA=F",
+    
+    # LME基础金属 (通过ETF或相关期货获取)
+    "铜": "HG=F",  # 铜期货
+    "锡": "JJT",   # 锡ETN (iPath Series B Bloomberg Tin Subindex Total Return ETN)
+    "锌": "SHG=F",  # 废钢期货代替，或改用相关ETF
+    "铝": "JJC",   # 彭博商品指数ETF包含铝
+    "镍": "JJN",   # 镍ETN (iPath Bloomberg Nickel Subindex Total Return SM ETN)
+    "铅": "GLD",   # 暂用黄金ETF代替，实际生产环境需要专业API
+    
+    # 粮食
+    "玉米": "ZC=F",
+    "小麦": "ZW=F",
+    "大豆": "ZS=F",
+    "大豆油": "ZL=F",
+    "豆粕": "ZM=F",
+    "糙米": "ZR=F",
+    "燕麦": "ZO=F",
+    
+    # 软商品
+    "棉花": "CT=F",
+    "咖啡": "KC=F",
+    "糖": "SB=F",
+    "可可": "CC=F",
+    
+    # 化肥相关（通过相关股票或指数间接反映）
+    "尿素": "NTR",  # Nutrien (化肥公司)
+    "CF工业": "CF",  # CF Industries (氮肥公司)
+    "Mosaic": "MOS",  # Mosaic (磷肥钾肥)
+    "氮肥指数": "NTR",  # 用Nutrien代表
+}
+
+# 分类分组
+CATEGORIES = {
+    "能源": ["Brent原油", "WTI原油", "天然气", "取暖油", "汽油"],
+    "贵金属": ["黄金", "白银", "铂金", "钯金"],
+    "LME金属": ["铜", "锡", "锌", "铝", "镍", "铅"],
+    "粮食": ["玉米", "小麦", "大豆", "大豆油", "豆粕", "糙米", "燕麦"],
+    "软商品": ["棉花", "咖啡", "糖", "可可"],
+    "化肥相关": ["尿素", "CF工业", "Mosaic"],
+}
+
+
+class CommodityDataFetcher:
+    """大宗商品数据获取器"""
+    
+    @staticmethod
+    def get_symbol_from_name(name: str) -> Optional[str]:
+        """根据名称获取代码"""
+        return COMMODITY_SYMBOLS.get(name)
+    
+    def __init__(self):
+        self.cache = {}
+        self.cache_time = None
+        self.cache_duration = 60  # 缓存60秒
+    
+    def get_current_price(self, symbol: str) -> Optional[Dict]:
+        """获取当前价格"""
+        try:
+            ticker = yf.Ticker(symbol)
+            info = ticker.info
+            history = ticker.history(period="5d")
+            
+            if history.empty:
+                return None
+            
+            current_price = history['Close'].iloc[-1]
+            prev_close = history['Close'].iloc[-2] if len(history) > 1 else current_price
+            change = current_price - prev_close
+            change_pct = (change / prev_close) * 100 if prev_close != 0 else 0
+            
+            return {
+                "price": round(current_price, 4),
+                "change": round(change, 4),
+                "change_pct": round(change_pct, 2),
+                "prev_close": round(prev_close, 4),
+                "high": round(history['High'].iloc[-1], 4),
+                "low": round(history['Low'].iloc[-1], 4),
+                "volume": int(history['Volume'].iloc[-1]),
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "currency": "USD",
+            }
+        except Exception as e:
+            print(f"Error fetching {symbol}: {e}")
+            return None
+    
+    def get_historical_data(self, symbol: str, period: str = "1mo") -> Optional[pd.DataFrame]:
+        """获取历史数据"""
+        try:
+            ticker = yf.Ticker(symbol)
+            hist = ticker.history(period=period)
+            return hist
+        except Exception as e:
+            print(f"Error fetching history for {symbol}: {e}")
+            return None
+    
+    def get_category_data(self, category: str) -> Dict[str, Dict]:
+        """获取某一分类的所有数据"""
+        items = CATEGORIES.get(category, [])
+        results = {}
+        
+        for name in items:
+            symbol = COMMODITY_SYMBOLS.get(name)
+            if symbol:
+                data = self.get_current_price(symbol)
+                if data:
+                    results[name] = data
+        
+        return results
+    
+    def get_all_data(self) -> Dict[str, Dict[str, Dict]]:
+        """获取所有分类数据"""
+        # 检查缓存
+        if self.cache_time and (datetime.now() - self.cache_time).seconds < self.cache_duration:
+            return self.cache
+        
+        all_data = {}
+        for category in CATEGORIES.keys():
+            all_data[category] = self.get_category_data(category)
+        
+        self.cache = all_data
+        self.cache_time = datetime.now()
+        return all_data
+    
+    def get_price_with_history(self, name: str, history_period: str = "3mo") -> Optional[Dict]:
+        """获取价格和历史数据"""
+        symbol = COMMODITY_SYMBOLS.get(name)
+        if not symbol:
+            return None
+        
+        current = self.get_current_price(symbol)
+        history = self.get_historical_data(symbol, history_period)
+        
+        if current:
+            return {
+                "current": current,
+                "history": history,
+                "symbol": symbol,
+                "name": name,
+            }
+        return None
+
+
+# 模拟LME库存数据（实际生产环境应接入专业API）
+def get_lme_inventory_mock() -> pd.DataFrame:
+    """获取LME库存数据（模拟数据，实际应接入LME官方API）"""
+    # 这是示例数据结构，实际使用时需要接入真实API
+    data = {
+        "金属": ["铜", "铝", "锌", "铅", "镍", "锡"],
+        "库存(吨)": [105000, 450000, 220000, 180000, 52000, 4800],
+        "日变化": [-1250, -3200, -850, -400, +120, -25],
+        "周变化": [-5500, -12500, -3200, -1800, +450, -150],
+    }
+    return pd.DataFrame(data)
+
+
+# 获取汇率数据
+def get_usd_cny_rate() -> float:
+    """获取美元兑人民币汇率"""
+    try:
+        ticker = yf.Ticker("CNY=X")
+        hist = ticker.history(period="1d")
+        if not hist.empty:
+            return round(hist['Close'].iloc[-1], 4)
+    except:
+        pass
+    return 7.25  # 默认值
+
+
+if __name__ == "__main__":
+    # 测试数据获取
+    fetcher = CommodityDataFetcher()
+    
+    print("=== 测试获取原油数据 ===")
+    oil_data = fetcher.get_price_with_history("WTI原油")
+    if oil_data:
+        print(f"WTI原油: ${oil_data['current']['price']}")
+        print(f"变化: {oil_data['current']['change_pct']}%")
+    
+    print("\n=== 测试获取黄金数据 ===")
+    gold_data = fetcher.get_price_with_history("黄金")
+    if gold_data:
+        print(f"黄金: ${gold_data['current']['price']}")
+        print(f"变化: {gold_data['current']['change_pct']}%")

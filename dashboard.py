@@ -1,0 +1,662 @@
+"""
+大宗商品实时监控大屏 v2.0
+增强功能：数据持久化、多货币、技术指标、价格报警
+"""
+
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.express as px
+from plotly.subplots import make_subplots
+import time
+from datetime import datetime, timedelta
+
+from data_fetcher import CommodityDataFetcher, CATEGORIES, get_lme_inventory_mock
+from database import CommodityDatabase
+from technical_analysis import (
+    analyze_technical, calculate_support_resistance, 
+    get_candlestick_patterns, calculate_sma, calculate_rsi, calculate_macd
+)
+from currency import get_converter
+
+# 页面配置
+st.set_page_config(
+    page_title="大宗商品实时监控 v2.0",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# 自定义CSS样式
+st.markdown("""
+<style>
+    .main-header {
+        font-size: 2.5rem;
+        font-weight: bold;
+        color: #1f77b4;
+        text-align: center;
+        margin-bottom: 0.5rem;
+    }
+    .sub-header {
+        font-size: 1.2rem;
+        color: #666;
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+    .category-title {
+        font-size: 1.5rem;
+        font-weight: bold;
+        color: white;
+        margin: 20px 0 10px 0;
+        padding: 10px 15px;
+        background: linear-gradient(90deg, #1f77b4 0%, #4a90e2 100%);
+        border-radius: 8px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    .metric-positive {
+        color: #00cc00 !important;
+        font-weight: bold;
+    }
+    .metric-negative {
+        color: #ff4444 !important;
+        font-weight: bold;
+    }
+    .update-time {
+        text-align: center;
+        color: #888;
+        font-size: 0.9rem;
+        margin-top: 20px;
+    }
+    .alert-box {
+        padding: 10px 15px;
+        border-radius: 5px;
+        margin: 10px 0;
+    }
+    .alert-triggered {
+        background-color: #ffebee;
+        border-left: 4px solid #f44336;
+    }
+    .recommendation-buy {
+        color: #00cc00;
+        font-weight: bold;
+        font-size: 1.2rem;
+    }
+    .recommendation-sell {
+        color: #ff4444;
+        font-weight: bold;
+        font-size: 1.2rem;
+    }
+    .recommendation-hold {
+        color: #ff9800;
+        font-weight: bold;
+        font-size: 1.2rem;
+    }
+    .indicator-card {
+        background-color: #f8f9fa;
+        border-radius: 8px;
+        padding: 15px;
+        margin: 5px 0;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# 初始化资源
+@st.cache_resource
+def get_resources():
+    return {
+        'fetcher': CommodityDataFetcher(),
+        'db': CommodityDatabase(),
+        'currency': get_converter()
+    }
+
+resources = get_resources()
+fetcher = resources['fetcher']
+db = resources['db']
+conv = resources['currency']
+
+# ========== 侧边栏配置 ==========
+with st.sidebar:
+    st.title("⚙️ 监控设置")
+    
+    # 页面切换
+    page = st.radio(
+        "选择页面",
+        ["📊 实时监控", "📈 技术分析", "🔔 价格报警", "💱 多货币", "📋 数据管理"],
+        index=0
+    )
+    
+    st.divider()
+    
+    # 通用设置
+    if page == "📊 实时监控":
+        st.subheader("显示设置")
+        
+        # 自动刷新
+        auto_refresh = st.checkbox("自动刷新", value=True)
+        refresh_interval = st.slider("刷新间隔(秒)", min_value=10, max_value=300, value=60, step=10)
+        
+        # 图表设置
+        show_charts = st.checkbox("显示趋势图", value=True)
+        chart_period = st.selectbox(
+            "图表周期",
+            ["1周", "1月", "3月", "6月", "1年"],
+            index=2
+        )
+        
+        # 分类选择
+        st.subheader("监控分类")
+        selected_categories = []
+        for cat in CATEGORIES.keys():
+            if st.checkbox(cat, value=True, key=f"cat_{cat}"):
+                selected_categories.append(cat)
+        
+        st.divider()
+        
+        # 手动刷新
+        if st.button("🔄 立即刷新", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
+# ========== 辅助函数 ==========
+
+def get_period_code(period_str: str) -> str:
+    """转换周期字符串"""
+    period_map = {"1周": "1wk", "1月": "1mo", "3月": "3mo", "6月": "6mo", "1年": "1y"}
+    return period_map.get(period_str, "3mo")
+
+def format_price_with_currency(price: float, currency: str) -> str:
+    """格式化货币价格"""
+    return conv.format_price(price, currency)
+
+# ========== 页面：实时监控 ==========
+
+if page == "📊 实时监控":
+    st.markdown('<div class="main-header">📊 大宗商品实时监控大屏</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="sub-header">实时监控全球大宗商品价格走势 | 数据延迟约15分钟</div>', unsafe_allow_html=True)
+    
+    # 获取数据
+    @st.cache_data(ttl=60)
+    def fetch_all_data():
+        data = fetcher.get_all_data()
+        # 保存到数据库
+        db.save_prices_batch(data)
+        return data
+    
+    all_data = fetch_all_data()
+    
+    # 检查报警
+    triggered_alerts = db.check_alerts(all_data)
+    if triggered_alerts:
+        st.warning("🔔 **价格报警触发！**")
+        for alert in triggered_alerts:
+            st.error(f"⚠️ {alert['message']}")
+    
+    # 显示分类数据
+    for category in selected_categories:
+        if category not in all_data or not all_data[category]:
+            continue
+        
+        st.markdown(f'<div class="category-title">{category}</div>', unsafe_allow_html=True)
+        
+        data = all_data[category]
+        items = list(data.items())
+        
+        if items:
+            n_items = len(items)
+            n_cols = min(4, n_items)
+            cols = st.columns(n_cols)
+            
+            for idx, (name, info) in enumerate(items):
+                col = cols[idx % n_cols]
+                
+                with col:
+                    price = info['price']
+                    change_pct = info['change_pct']
+                    
+                    delta_color = "normal" if change_pct >= 0 else "inverse"
+                    
+                    st.metric(
+                        label=name,
+                        value=f"${price}",
+                        delta=f"{change_pct:+.2f}%",
+                        delta_color=delta_color
+                    )
+                    
+                    with st.expander("详情"):
+                        st.write(f"**涨跌额:** {info['change']:+.4f}")
+                        st.write(f"**昨收:** ${info['prev_close']}")
+                        st.write(f"**最高:** ${info['high']}")
+                        st.write(f"**最低:** ${info['low']}")
+                        st.write(f"**成交量:** {info['volume']:,}")
+            
+            # 趋势图
+            if show_charts and n_items > 0:
+                st.subheader(f"{category} - 价格走势")
+                
+                fig = make_subplots(
+                    rows=1, 
+                    cols=min(3, n_items),
+                    subplot_titles=[name for name, _ in items[:3]],
+                    shared_yaxes=False
+                )
+                
+                for idx, (name, _) in enumerate(items[:3]):
+                    try:
+                        symbol = fetcher.get_symbol_from_name(name)
+                        hist_data = fetcher.get_historical_data(symbol, get_period_code(chart_period))
+                        if hist_data is not None and not hist_data.empty:
+                            fig.add_trace(
+                                go.Scatter(
+                                    x=hist_data.index,
+                                    y=hist_data['Close'],
+                                    mode='lines',
+                                    name=name,
+                                    line=dict(width=2),
+                                    fill='tozeroy',
+                                    fillcolor='rgba(31, 119, 180, 0.1)'
+                                ),
+                                row=1, col=idx+1
+                            )
+                    except:
+                        pass
+                
+                fig.update_layout(
+                    height=300,
+                    showlegend=False,
+                    margin=dict(l=20, r=20, t=40, b=20)
+                )
+                st.plotly_chart(fig, use_container_width=True)
+        
+        st.divider()
+    
+    # LME库存面板
+    st.markdown('<div class="category-title">📦 LME 库存数据（参考）</div>', unsafe_allow_html=True)
+    lme_data = get_lme_inventory_mock()
+    st.dataframe(lme_data, use_container_width=True, hide_index=True)
+    
+    # 更新时间
+    st.markdown(f'<div class="update-time">⏰ 最后更新: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</div>', unsafe_allow_html=True)
+    
+    # 自动刷新
+    if auto_refresh:
+        time.sleep(0.1)
+        st.markdown(f"<meta http-equiv='refresh' content='{refresh_interval}'>", unsafe_allow_html=True)
+
+# ========== 页面：技术分析 ==========
+
+elif page == "📈 技术分析":
+    st.markdown('<div class="main-header">📈 技术分析</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sub-header">专业技术指标分析 | 支撑阻力 | K线形态识别</div>', unsafe_allow_html=True)
+    
+    # 选择品种
+    col1, col2 = st.columns([2, 1])
+    
+    with col1:
+        all_items = []
+        for cat, items in CATEGORIES.items():
+            all_items.extend([(f"{cat} - {item}", item) for item in items])
+        
+        selected_item = st.selectbox(
+            "选择品种",
+            options=[item[0] for item in all_items],
+            format_func=lambda x: x
+        )
+        
+        selected_name = dict(all_items)[selected_item]
+    
+    with col2:
+        analysis_period = st.selectbox(
+            "分析周期",
+            ["3月", "6月", "1年"],
+            index=0
+        )
+    
+    # 获取数据并分析
+    symbol = fetcher.get_symbol_from_name(selected_name)
+    if symbol:
+        with st.spinner("正在分析..."):
+            hist_data = fetcher.get_historical_data(symbol, get_period_code(analysis_period))
+        
+        if hist_data is not None and not hist_data.empty:
+            # 准备数据
+            df = pd.DataFrame({
+                'open': hist_data['Open'],
+                'high': hist_data['High'],
+                'low': hist_data['Low'],
+                'close': hist_data['Close'],
+                'volume': hist_data['Volume']
+            })
+            
+            # 技术分析
+            indicators = analyze_technical(df)
+            sr_levels = calculate_support_resistance(df)
+            patterns = get_candlestick_patterns(df)
+            
+            if indicators:
+                # 布局
+                col_left, col_right = st.columns([2, 1])
+                
+                with col_left:
+                    st.subheader("📊 K线图")
+                    
+                    # 计算MA
+                    df['MA20'] = calculate_sma(df['close'], 20)
+                    df['MA50'] = calculate_sma(df['close'], 50)
+                    
+                    # K线图
+                    fig = go.Figure()
+                    
+                    fig.add_trace(go.Candlestick(
+                        x=df.index,
+                        open=df['open'],
+                        high=df['high'],
+                        low=df['low'],
+                        close=df['close'],
+                        name='K线'
+                    ))
+                    
+                    fig.add_trace(go.Scatter(
+                        x=df.index, y=df['MA20'],
+                        mode='lines', name='MA20',
+                        line=dict(color='orange', width=1)
+                    ))
+                    
+                    fig.add_trace(go.Scatter(
+                        x=df.index, y=df['MA50'],
+                        mode='lines', name='MA50',
+                        line=dict(color='blue', width=1)
+                    ))
+                    
+                    # 支撑阻力线
+                    if sr_levels:
+                        fig.add_hline(y=sr_levels['resistance'], line_dash="dash", 
+                                    line_color="red", annotation_text="阻力")
+                        fig.add_hline(y=sr_levels['support'], line_dash="dash", 
+                                    line_color="green", annotation_text="支撑")
+                    
+                    fig.update_layout(
+                        height=500,
+                        xaxis_rangeslider_visible=False,
+                        yaxis_title='价格',
+                    )
+                    
+                    st.plotly_chart(fig, use_container_width=True)
+                    
+                    # 成交量
+                    st.subheader("📊 成交量")
+                    fig_vol = go.Figure()
+                    fig_vol.add_trace(go.Bar(
+                        x=df.index,
+                        y=df['volume'],
+                        name='成交量',
+                        marker_color='rgba(31, 119, 180, 0.5)'
+                    ))
+                    fig_vol.update_layout(height=200)
+                    st.plotly_chart(fig_vol, use_container_width=True)
+                
+                with col_right:
+                    st.subheader("📈 技术指标")
+                    
+                    # 交易建议
+                    rec_class = f"recommendation-{indicators.recommendation.lower()}"
+                    st.markdown(f"<div class='{rec_class}'>💡 建议: {indicators.recommendation}</div>", 
+                              unsafe_allow_html=True)
+                    
+                    st.divider()
+                    
+                    # 趋势和动量
+                    trend_emoji = "📈" if indicators.trend == "bullish" else "📉" if indicators.trend == "bearish" else "➡️"
+                    momentum_emoji = "🔥" if indicators.momentum == "overbought" else "❄️" if indicators.momentum == "oversold" else "⚖️"
+                    
+                    st.write(f"**{trend_emoji} 趋势:** {indicators.trend.upper()}")
+                    st.write(f"**{momentum_emoji} 动量:** {indicators.momentum.upper()}")
+                    
+                    st.divider()
+                    
+                    # 关键指标
+                    st.write(f"**当前价格:** ${indicators.current_price}")
+                    st.write(f"**RSI(14):** {indicators.rsi_14}")
+                    st.write(f"**波动率:** {indicators.volatility_20d}%")
+                    
+                    st.divider()
+                    
+                    # 移动平均线
+                    st.write(f"**MA20:** ${indicators.sma_20}")
+                    st.write(f"**MA50:** ${indicators.sma_50}")
+                    if indicators.sma_200:
+                        st.write(f"**MA200:** ${indicators.sma_200}")
+                    
+                    st.divider()
+                    
+                    # MACD
+                    st.write(f"**MACD:** {indicators.macd}")
+                    st.write(f"**Signal:** {indicators.macd_signal}")
+                    
+                    st.divider()
+                    
+                    # 布林带
+                    st.write(f"**布林上轨:** ${indicators.bb_upper}")
+                    st.write(f"**布林中轨:** ${indicators.bb_middle}")
+                    st.write(f"**布林下轨:** ${indicators.bb_lower}")
+                    
+                    st.divider()
+                    
+                    # 支撑阻力
+                    st.subheader("🎯 支撑阻力")
+                    if sr_levels:
+                        st.write(f"**阻力位:** ${sr_levels['resistance']}")
+                        st.write(f"**枢轴点:** ${sr_levels['pivot']}")
+                        st.write(f"**支撑位:** ${sr_levels['support']}")
+                    
+                    # K线形态
+                    if patterns:
+                        st.divider()
+                        st.subheader("🕯️ K线形态")
+                        for pattern in patterns:
+                            st.write(f"• {pattern}")
+        else:
+            st.error("无法获取历史数据")
+
+# ========== 页面：价格报警 ==========
+
+elif page == "🔔 价格报警":
+    st.markdown('<div class="main-header">🔔 价格报警</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sub-header">设置价格阈值，自动监控并提醒</div>', unsafe_allow_html=True)
+    
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
+        st.subheader("➕ 添加报警规则")
+        
+        all_items = []
+        for cat, items in CATEGORIES.items():
+            all_items.extend(items)
+        
+        alert_name = st.selectbox("选择品种", options=all_items)
+        alert_condition = st.radio("条件", ["above", "below"], 
+                                   format_func=lambda x: "高于" if x == "above" else "低于")
+        alert_threshold = st.number_input("阈值", min_value=0.0, value=100.0, step=0.1)
+        
+        if st.button("添加报警", use_container_width=True):
+            alert_id = db.add_alert(alert_name, alert_condition, alert_threshold)
+            st.success(f"✅ 报警规则 #{alert_id} 已添加")
+            time.sleep(1)
+            st.rerun()
+    
+    with col2:
+        st.subheader("📋 当前报警规则")
+        
+        alerts = db.get_alerts(enabled_only=False)
+        if alerts:
+            for alert in alerts:
+                col_a, col_b, col_c = st.columns([3, 1, 1])
+                
+                with col_a:
+                    condition_str = "高于" if alert['condition'] == 'above' else "低于"
+                    st.write(f"**{alert['name']}** {condition_str} {alert['threshold']}")
+                
+                with col_b:
+                    enabled = st.toggle("启用", value=bool(alert['enabled']), 
+                                       key=f"toggle_{alert['id']}")
+                    if enabled != bool(alert['enabled']):
+                        db.toggle_alert(alert['id'], enabled)
+                        st.rerun()
+                
+                with col_c:
+                    if st.button("🗑️", key=f"del_{alert['id']}"):
+                        db.delete_alert(alert['id'])
+                        st.rerun()
+        else:
+            st.info("暂无报警规则")
+    
+    st.divider()
+    
+    # 报警历史
+    st.subheader("📜 报警历史")
+    history = db.get_alert_history(limit=20)
+    if not history.empty:
+        st.dataframe(history, use_container_width=True, hide_index=True)
+    else:
+        st.info("暂无报警记录")
+
+# ========== 页面：多货币 ==========
+
+elif page == "💱 多货币":
+    st.markdown('<div class="main-header">💱 多货币汇率</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sub-header">实时汇率换算 | 支持10种主要货币</div>', unsafe_allow_html=True)
+    
+    # 汇率表
+    st.subheader("📊 当前汇率 (以USD为基准)")
+    
+    rates = conv.get_all_rates('USD')
+    
+    rate_data = []
+    for currency, rate in rates.items():
+        info = conv.get_currency_info(currency)
+        rate_data.append({
+            '货币': f"{info['flag']} {currency}",
+            '名称': info['name'],
+            '汇率': rate,
+            '100 USD': rate * 100
+        })
+    
+    rate_df = pd.DataFrame(rate_data)
+    st.dataframe(rate_df, use_container_width=True, hide_index=True)
+    
+    st.divider()
+    
+    # 换算器
+    st.subheader("🔄 汇率换算")
+    
+    col1, col2, col3 = st.columns([2, 1, 2])
+    
+    with col1:
+        amount = st.number_input("金额", min_value=0.0, value=100.0, step=1.0)
+        from_currency = st.selectbox("从", list(conv.CURRENCIES.keys()), index=0)
+    
+    with col2:
+        st.write("")
+        st.write("")
+        st.button("⇄", on_click=lambda: None)
+    
+    with col3:
+        st.write("**结果**")
+        to_currency = st.selectbox("到", list(conv.CURRENCIES.keys()), index=1)
+        
+        result = conv.convert(amount, from_currency, to_currency)
+        st.markdown(f"## {conv.format_price(result, to_currency)}")
+        
+        rate = conv.get_rate(from_currency, to_currency)
+        st.caption(f"1 {from_currency} = {rate:.4f} {to_currency}")
+    
+    st.divider()
+    
+    # 应用到商品价格
+    st.subheader("💰 商品多货币价格")
+    
+    display_currency = st.selectbox("显示货币", list(conv.CURRENCIES.keys()), index=1)
+    
+    # 获取最新数据
+    all_data = fetcher.get_all_data()
+    
+    price_data = []
+    for category, items in all_data.items():
+        for name, info in items.items():
+            usd_price = info['price']
+            converted = conv.convert(usd_price, 'USD', display_currency)
+            price_data.append({
+                '品种': name,
+                '分类': category,
+                f'价格 ({display_currency})': round(converted, 2),
+                '涨跌%': info['change_pct']
+            })
+    
+    price_df = pd.DataFrame(price_data)
+    st.dataframe(price_df, use_container_width=True, hide_index=True)
+
+# ========== 页面：数据管理 ==========
+
+elif page == "📋 数据管理":
+    st.markdown('<div class="main-header">📋 数据管理</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sub-header">查看统计数据 | 导出数据 | 数据库维护</div>', unsafe_allow_html=True)
+    
+    # 统计信息
+    st.subheader("📊 数据统计")
+    
+    stats = db.get_summary_stats()
+    
+    col1, col2, col3, col4 = st.columns(4)
+    
+    with col1:
+        st.metric("总记录数", stats['total_records'])
+    with col2:
+        st.metric("品种数量", stats['symbol_count'])
+    with col3:
+        st.metric("活跃报警", stats['active_alerts'])
+    with col4:
+        st.metric("数据天数", 
+                 (datetime.now() - datetime.fromisoformat(stats['date_from'].replace('Z', '+00:00').replace('+00:00', ''))).days 
+                 if stats['date_from'] else 0)
+    
+    st.divider()
+    
+    # 历史数据查询
+    st.subheader("🔍 历史数据查询")
+    
+    col1, col2 = st.columns([2, 1])
+    
+    with col1:
+        all_items = []
+        for cat, items in CATEGORIES.items():
+            all_items.extend(items)
+        
+        query_item = st.selectbox("选择品种", options=all_items, key="query_item")
+    
+    with col2:
+        query_days = st.number_input("天数", min_value=1, max_value=365, value=30)
+    
+    if st.button("查询"):
+        symbol = fetcher.get_symbol_from_name(query_item)
+        if symbol:
+            hist_df = db.get_price_history(symbol, query_days)
+            if not hist_df.empty:
+                st.dataframe(hist_df, use_container_width=True, hide_index=True)
+                
+                # 导出CSV
+                csv = hist_df.to_csv(index=False)
+                st.download_button(
+                    label="⬇️ 下载CSV",
+                    data=csv,
+                    file_name=f"{query_item}_history_{query_days}days.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.info("该品种暂无历史数据，请等待数据收集")
+
+# ========== 页脚 ==========
+
+st.divider()
+st.caption("""
+**免责声明:** 本监控屏数据仅供参考，不构成投资建议。数据来源Yahoo Finance，可能存在延迟。
+技术分析结果基于历史数据，不保证未来收益。
+""")
