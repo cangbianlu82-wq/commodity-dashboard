@@ -18,6 +18,10 @@ from technical_analysis import (
     get_candlestick_patterns, calculate_sma, calculate_rsi, calculate_macd
 )
 from currency import get_converter
+from utils import (
+    format_datetime_chinese, format_date_chinese, 
+    get_yahoo_finance_url, create_html_link, create_html_price
+)
 
 # 页面配置
 st.set_page_config(
@@ -212,15 +216,52 @@ if page == "📊 实时监控":
                 with col:
                     price = info['price']
                     change_pct = info['change_pct']
+                    symbol = fetcher.get_symbol_from_name(name)
                     
-                    delta_color = "normal" if change_pct >= 0 else "inverse"
+                    # 涨跌颜色
+                    if change_pct > 0:
+                        change_color = "#00cc00"
+                        change_icon = "▲"
+                    elif change_pct < 0:
+                        change_color = "#ff4444"
+                        change_icon = "▼"
+                    else:
+                        change_color = "#888888"
+                        change_icon = "-"
                     
-                    st.metric(
-                        label=name,
-                        value=f"${price}",
-                        delta=f"{change_pct:+.2f}%",
-                        delta_color=delta_color
-                    )
+                    # 格式化价格
+                    price_str = f"${price:.2f}" if price >= 100 else f"${price:.4f}"
+                    
+                    # 创建可点击的卡片
+                    quote_url = get_yahoo_finance_url(symbol)
+                    chart_url = get_yahoo_finance_url(symbol, 'chart')
+                    
+                    card_html = f'''
+                    <div style="
+                        background: linear-gradient(135deg, #f5f7fa 0%, #e4e8ec 100%);
+                        border-radius: 12px;
+                        padding: 16px;
+                        margin: 8px 0;
+                        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+                        border-left: 4px solid {change_color};
+                    ">
+                        <div style="font-size: 14px; color: #666; margin-bottom: 8px;">
+                            <a href="{quote_url}" target="_blank" style="color: #1f77b4; text-decoration: none; font-weight: 600;">
+                                📈 {name}
+                            </a>
+                        </div>
+                        <div style="font-size: 24px; font-weight: bold; color: #333; margin-bottom: 4px;">
+                            <a href="{chart_url}" target="_blank" style="color: #333; text-decoration: none;">
+                                {price_str}
+                            </a>
+                        </div>
+                        <div style="font-size: 14px; color: {change_color}; font-weight: 600;">
+                            {change_icon} {change_pct:+.2f}%
+                        </div>
+                    </div>
+                    '''
+                    
+                    st.markdown(card_html, unsafe_allow_html=True)
                     
                     with st.expander("详情"):
                         st.write(f"**涨跌额:** {info['change']:+.4f}")
@@ -228,6 +269,7 @@ if page == "📊 实时监控":
                         st.write(f"**最高:** ${info['high']}")
                         st.write(f"**最低:** ${info['low']}")
                         st.write(f"**成交量:** {info['volume']:,}")
+                        st.markdown(f"[🔗 查看Yahoo行情]({quote_url}) | [📊 查看图表]({chart_url})")
             
             # 趋势图
             if show_charts and n_items > 0:
@@ -274,8 +316,9 @@ if page == "📊 实时监控":
     lme_data = get_lme_inventory_mock()
     st.dataframe(lme_data, use_container_width=True, hide_index=True)
     
-    # 更新时间
-    st.markdown(f'<div class="update-time">⏰ 最后更新: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</div>', unsafe_allow_html=True)
+    # 更新时间（中文格式）
+    update_time_chinese = format_datetime_chinese(datetime.now(), 'full')
+    st.markdown(f'<div class="update-time">⏰ 最后更新: {update_time_chinese}</div>', unsafe_allow_html=True)
     
     # 自动刷新
     if auto_refresh:
@@ -515,6 +558,23 @@ elif page == "🔔 价格报警":
     st.subheader("📜 报警历史")
     history = db.get_alert_history(limit=20)
     if not history.empty:
+        # 转换日期为中文格式
+        if 'triggered_at' in history.columns:
+            history['triggered_at'] = history['triggered_at'].apply(
+                lambda x: format_date_chinese(str(x)) if x else x
+            )
+            history = history.rename(columns={'triggered_at': '触发时间'})
+        # 翻译列名
+        column_names = {
+            'name': '品种',
+            'price': '触发价格',
+            'threshold': '阈值',
+            'condition': '条件'
+        }
+        history = history.rename(columns=column_names)
+        # 翻译条件
+        if '条件' in history.columns:
+            history['条件'] = history['条件'].map({'above': '高于', 'below': '低于'})
         st.dataframe(history, use_container_width=True, hide_index=True)
     else:
         st.info("暂无报警记录")
@@ -618,6 +678,12 @@ elif page == "📋 数据管理":
                  (datetime.now() - datetime.fromisoformat(stats['date_from'].replace('Z', '+00:00').replace('+00:00', ''))).days 
                  if stats['date_from'] else 0)
     
+    # 显示数据时间范围
+    if stats['date_from'] and stats['date_to']:
+        date_from_cn = format_date_chinese(stats['date_from'].split('T')[0] if 'T' in str(stats['date_from']) else str(stats['date_from']))
+        date_to_cn = format_date_chinese(stats['date_to'].split('T')[0] if 'T' in str(stats['date_to']) else str(stats['date_to']))
+        st.caption(f"📅 数据范围: {date_from_cn} 至 {date_to_cn}")
+    
     st.divider()
     
     # 历史数据查询
@@ -640,10 +706,29 @@ elif page == "📋 数据管理":
         if symbol:
             hist_df = db.get_price_history(symbol, query_days)
             if not hist_df.empty:
+                # 转换日期为中文格式
+                if 'timestamp' in hist_df.columns:
+                    hist_df['timestamp'] = hist_df['timestamp'].apply(
+                        lambda x: format_date_chinese(str(x)) if x else x
+                    )
+                # 翻译列名
+                column_names = {
+                    'symbol': '代码',
+                    'name': '名称',
+                    'price': '价格',
+                    'open_price': '开盘价',
+                    'high': '最高',
+                    'low': '最低',
+                    'volume': '成交量',
+                    'change_pct': '涨跌幅%',
+                    'timestamp': '时间'
+                }
+                hist_df = hist_df.rename(columns=column_names)
                 st.dataframe(hist_df, use_container_width=True, hide_index=True)
                 
-                # 导出CSV
-                csv = hist_df.to_csv(index=False)
+                # 导出CSV（保留原始格式）
+                hist_df_export = db.get_price_history(symbol, query_days)
+                csv = hist_df_export.to_csv(index=False)
                 st.download_button(
                     label="⬇️ 下载CSV",
                     data=csv,
