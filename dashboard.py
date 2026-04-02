@@ -23,6 +23,7 @@ from utils import (
     get_yahoo_finance_url, create_html_link, create_html_price
 )
 from tin_data import TinPriceTracker
+from jkm_data import JKMTracker
 
 # 页面配置
 st.set_page_config(
@@ -438,6 +439,189 @@ if page == "📊 实时监控":
             🔗 **官方数据源:**
             - [LME Tin 官方页面](https://www.lme.com/en/Metals/Non-ferrous/Tin)
             - [Fastmarkets 锡价格](https://www.fastmarkets.com/)
+            """)
+    
+    st.divider()
+    
+    # ===== 天然气 JKM 专属监控面板 =====
+    st.markdown('<div class="category-title">🔥 天然气 JKM 专项监控</div>', unsafe_allow_html=True)
+    
+    # 初始化 JKM 追踪器
+    jkm_tracker = JKMTracker()
+    jkm_data = jkm_tracker.get_jkm_data()
+    comparison_data = jkm_tracker.get_comparison_data()
+    
+    if jkm_data:
+        col1, col2, col3 = st.columns([2, 2, 3])
+        
+        with col1:
+            # JKM 价格卡片
+            change_color = "#00cc00" if jkm_data['change_pct'] >= 0 else "#ff4444"
+            change_icon = "▲" if jkm_data['change_pct'] >= 0 else "▼"
+            
+            st.markdown(f'''
+            <div style="
+                background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+                border-radius: 15px;
+                padding: 20px;
+                color: white;
+                box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            ">
+                <div style="font-size: 16px; opacity: 0.9; margin-bottom: 10px;">
+                    🔥 JKM LNG 期货
+                </div>
+                <div style="font-size: 32px; font-weight: bold; margin-bottom: 5px;">
+                    ${jkm_data['price']:.3f}
+                </div>
+                <div style="font-size: 14px; opacity: 0.9;">
+                    USD/MMBtu
+                </div>
+                <div style="
+                    font-size: 18px; 
+                    font-weight: 600; 
+                    margin-top: 10px;
+                    color: {'#90EE90' if jkm_data['change_pct'] >= 0 else '#FFB6C1'};
+                ">
+                    {change_icon} {jkm_data['change_pct']:+.2f}%
+                </div>
+            </div>
+            ''', unsafe_allow_html=True)
+            
+            st.caption(f"⏰ {format_date_chinese(jkm_data['timestamp'])}")
+            
+            # 日内高低
+            st.markdown(f"""
+            **日内最高:** ${jkm_data['high']:.3f}  
+            **日内最低:** ${jkm_data['low']:.3f}  
+            **昨收:** ${jkm_data['prev_close']:.3f}
+            """)
+        
+        with col2:
+            # 全球天然气对比
+            st.markdown("""
+            <div style="
+                background: #f8f9fa;
+                border-radius: 10px;
+                padding: 15px;
+                border-left: 4px solid #f5576c;
+            ">
+                <div style="font-size: 14px; color: #666; margin-bottom: 12px;">
+                    🌍 全球天然气价格对比
+                </div>
+            """, unsafe_allow_html=True)
+            
+            if comparison_data:
+                for name, data in comparison_data.items():
+                    flag = {'JKM': '🔥', 'NG': '🇺🇸', 'TTF': '🇪🇺'}.get(name, '📊')
+                    change_color = '#00cc00' if data['change_pct'] >= 0 else '#ff4444'
+                    st.markdown(f"""
+                    <div style="margin-bottom: 10px;">
+                        <span style="font-size: 16px;">{flag} <b>{name}</b></span><br>
+                        <span style="font-size: 18px; font-weight: 600;">${data['price']:.3f}</span>
+                        <span style="color: {change_color}; font-size: 13px;">{data['change_pct']:+.2f}%</span>
+                        <span style="color: #999; font-size: 11px;">{data['unit']}</span>
+                    </div>
+                    """, unsafe_allow_html=True)
+            
+            st.markdown("</div>", unsafe_allow_html=True)
+            
+            # 说明
+            st.info(f"""
+            **JKM (Japan Korea Marker)**
+            
+            亚洲 LNG 现货市场基准价格，主要反映日本、韩国、中国的 LNG 进口成本。
+            
+            **合约规格:**
+            - 单位: USD/MMBtu
+            - 交易所: CME
+            - 合约规模: 100 MMBtu
+            """)
+        
+        with col3:
+            # JKM 价格走势图
+            jkm_history = jkm_tracker.get_price_history(days=30)
+            if not jkm_history.empty:
+                fig_jkm = go.Figure()
+                
+                # 收盘价
+                fig_jkm.add_trace(go.Scatter(
+                    x=jkm_history['date'],
+                    y=jkm_history['close'],
+                    mode='lines',
+                    name='JKM 收盘价',
+                    line=dict(color='#f5576c', width=2),
+                    fill='tozeroy',
+                    fillcolor='rgba(245, 87, 108, 0.1)'
+                ))
+                
+                # 最高最低价区域
+                fig_jkm.add_trace(go.Scatter(
+                    x=jkm_history['date'],
+                    y=jkm_history['high'],
+                    mode='lines',
+                    name='最高',
+                    line=dict(color='#00cc00', width=1, dash='dot'),
+                    showlegend=False
+                ))
+                
+                fig_jkm.add_trace(go.Scatter(
+                    x=jkm_history['date'],
+                    y=jkm_history['low'],
+                    mode='lines',
+                    name='最低',
+                    line=dict(color='#ff4444', width=1, dash='dot'),
+                    fill='tonexty',
+                    fillcolor='rgba(0,0,0,0.05)',
+                    showlegend=False
+                ))
+                
+                fig_jkm.update_layout(
+                    title="📈 JKM 天然气价格走势 (30天)",
+                    yaxis_title="价格 (USD/MMBtu)",
+                    xaxis_title="日期",
+                    height=300,
+                    showlegend=True,
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                    hovermode='x unified'
+                )
+                
+                st.plotly_chart(fig_jkm, use_container_width=True)
+            
+            # 全球对比走势图
+            st.subheader("🌍 全球天然气价格对比")
+            comparison_history = jkm_tracker.get_all_gas_comparison_history(days=30)
+            if not comparison_history.empty:
+                fig_compare = go.Figure()
+                
+                colors = {'JKM': '#f5576c', 'NG': '#1f77b4', 'TTF': '#2ca02c'}
+                
+                for col in ['JKM', 'NG', 'TTF']:
+                    if col in comparison_history.columns:
+                        fig_compare.add_trace(go.Scatter(
+                            x=comparison_history['date'],
+                            y=comparison_history[col],
+                            mode='lines',
+                            name=col,
+                            line=dict(color=colors.get(col, '#333'), width=2)
+                        ))
+                
+                fig_compare.update_layout(
+                    yaxis_title="价格",
+                    xaxis_title="日期",
+                    height=250,
+                    showlegend=True,
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
+                    hovermode='x unified'
+                )
+                
+                st.plotly_chart(fig_compare, use_container_width=True)
+            
+            # 官方数据源链接
+            st.markdown("""
+            🔗 **官方数据源:**
+            - [CME JKM 期货](https://www.cmegroup.com/markets/energy/natural-gas/japan-korea-marker.html)
+            - [Platts JKM 评估](https://www.spglobal.com/commodityinsights/)
+            - [ICE JKM 期货](https://www.theice.com/products/59867269/Japan-Korea-Marker-LNG-Futures)
             """)
     
     st.divider()

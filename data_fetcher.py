@@ -12,10 +12,12 @@ import requests
 
 # 商品代码映射（Yahoo Finance期货代码）
 COMMODITY_SYMBOLS = {
-    # 原油
+    # 原油与天然气
     "Brent原油": "BZ=F",
     "WTI原油": "CL=F",
     "天然气": "NG=F",
+    "天然气JKM": "JKM=F",  # Japan Korea Marker - 亚洲LNG基准
+    "天然气TTF": "TTF=F",  # Dutch TTF - 欧洲天然气基准
     "取暖油": "HO=F",
     "汽油": "RB=F",
     
@@ -57,7 +59,7 @@ COMMODITY_SYMBOLS = {
 
 # 分类分组
 CATEGORIES = {
-    "能源": ["Brent原油", "WTI原油", "天然气", "取暖油", "汽油"],
+    "能源": ["Brent原油", "WTI原油", "天然气", "天然气JKM", "天然气TTF", "取暖油", "汽油"],
     "贵金属": ["黄金", "白银", "铂金", "钯金"],
     "LME金属": ["铜", "锡", "锌", "铝", "镍", "铅"],
     "粮食": ["玉米", "小麦", "大豆", "大豆油", "豆粕", "糙米", "燕麦"],
