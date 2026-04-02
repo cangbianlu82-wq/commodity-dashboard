@@ -55,6 +55,18 @@ COMMODITY_SYMBOLS = {
     "CF工业": "CF",  # CF Industries (氮肥公司)
     "Mosaic": "MOS",  # Mosaic (磷肥钾肥)
     "氮肥指数": "NTR",  # 用Nutrien代表
+    
+    # 美股能源股 - 十大能源公司
+    "埃克森美孚": "XOM",           # Exxon Mobil
+    "雪佛龙": "CVX",               # Chevron
+    "Gulfport Energy": "GPOR",     # Gulfport Energy
+    "西方石油": "OXY",             # Occidental Petroleum
+    "Coterra Energy": "CTRA",      # Coterra Energy
+    "康菲石油": "COP",             # ConocoPhillips
+    "Texas Pacific Land": "TPL",   # Texas Pacific Land
+    "戴文能源": "DVN",             # Devon Energy
+    "Magnolia Oil & Gas": "MGY",   # Magnolia Oil & Gas
+    "Viper Energy": "VNOM",        # Viper Energy Partners
 }
 
 # 分类分组
@@ -65,6 +77,8 @@ CATEGORIES = {
     "粮食": ["玉米", "小麦", "大豆", "大豆油", "豆粕", "糙米", "燕麦"],
     "软商品": ["棉花", "咖啡", "糖", "可可"],
     "化肥相关": ["尿素", "CF工业", "Mosaic"],
+    "美股能源": ["埃克森美孚", "雪佛龙", "Gulfport Energy", "西方石油", "Coterra Energy", 
+                "康菲石油", "Texas Pacific Land", "戴文能源", "Magnolia Oil & Gas", "Viper Energy"],
 }
 
 
