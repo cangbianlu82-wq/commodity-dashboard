@@ -309,6 +309,13 @@ if page == "📊 实时监控":
                     showlegend=False,
                     margin=dict(l=20, r=20, t=40, b=20)
                 )
+                
+                # 设置中文日期格式
+                fig.update_xaxes(
+                    tickformat="%m月%d日",
+                    hoverformat="%Y年%m月%d日"
+                )
+                
                 st.plotly_chart(fig, use_container_width=True)
         
         st.divider()
@@ -430,6 +437,12 @@ if page == "📊 实时监控":
                     height=300,
                     showlegend=True,
                     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                )
+                
+                # 设置中文日期格式
+                fig_tin.update_xaxes(
+                    tickformat="%m月%d日",
+                    hoverformat="%Y年%m月%d日"
                 )
                 
                 st.plotly_chart(fig_tin, use_container_width=True)
@@ -585,6 +598,12 @@ if page == "📊 实时监控":
                     hovermode='x unified'
                 )
                 
+                # 设置中文日期格式
+                fig_jkm.update_xaxes(
+                    tickformat="%m月%d日",
+                    hoverformat="%Y年%m月%d日"
+                )
+                
                 st.plotly_chart(fig_jkm, use_container_width=True)
             
             # 全球对比走势图
@@ -612,6 +631,12 @@ if page == "📊 实时监控":
                     showlegend=True,
                     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
                     hovermode='x unified'
+                )
+                
+                # 设置中文日期格式
+                fig_compare.update_xaxes(
+                    tickformat="%m月%d日",
+                    hoverformat="%Y年%m月%d日"
                 )
                 
                 st.plotly_chart(fig_compare, use_container_width=True)
@@ -738,6 +763,12 @@ elif page == "📈 技术分析":
                         yaxis_title='价格',
                     )
                     
+                    # 设置中文日期格式
+                    fig.update_xaxes(
+                        tickformat="%m月%d日",
+                        hoverformat="%Y年%m月%d日"
+                    )
+                    
                     st.plotly_chart(fig, use_container_width=True)
                     
                     # 成交量
@@ -750,6 +781,13 @@ elif page == "📈 技术分析":
                         marker_color='rgba(31, 119, 180, 0.5)'
                     ))
                     fig_vol.update_layout(height=200)
+                    
+                    # 设置中文日期格式
+                    fig_vol.update_xaxes(
+                        tickformat="%m月%d日",
+                        hoverformat="%Y年%m月%d日"
+                    )
+                    
                     st.plotly_chart(fig_vol, use_container_width=True)
                 
                 with col_right:
