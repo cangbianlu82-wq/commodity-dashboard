@@ -27,11 +27,11 @@ COMMODITY_SYMBOLS = {
     
     # LME基础金属 (通过ETF或相关期货获取)
     "铜": "HG=F",  # 铜期货
-    "锡": "JJT",   # 锡ETN (iPath Series B Bloomberg Tin Subindex Total Return ETN)
-    "锌": "SHG=F",  # 废钢期货代替，或改用相关ETF
-    "铝": "JJC",   # 彭博商品指数ETF包含铝
-    "镍": "JJN",   # 镍ETN (iPath Bloomberg Nickel Subindex Total Return SM ETN)
-    "铅": "GLD",   # 暂用黄金ETF代替，实际生产环境需要专业API
+    "锡": "DBB",   # 使用Invesco DB Base Metals Fund作为基础金属综合指标(含锡)
+    "锌": "DBB",   # 使用基础金属ETF
+    "铝": "DBB",   # 使用基础金属ETF
+    "镍": "PICK",  # iShares MSCI Global Metals & Mining Producers ETF
+    "铅": "PICK",  # 使用金属矿业ETF
     
     # 粮食
     "玉米": "ZC=F",

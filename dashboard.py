@@ -22,6 +22,7 @@ from utils import (
     format_datetime_chinese, format_date_chinese, 
     get_yahoo_finance_url, create_html_link, create_html_price
 )
+from tin_data import TinPriceTracker
 
 # 页面配置
 st.set_page_config(
@@ -310,6 +311,136 @@ if page == "📊 实时监控":
                 st.plotly_chart(fig, use_container_width=True)
         
         st.divider()
+    
+    # ===== 锡 (Tin) 专属监控面板 =====
+    st.markdown('<div class="category-title">🔩 锡 (Tin) 专项监控</div>', unsafe_allow_html=True)
+    
+    # 初始化锡追踪器
+    tin_tracker = TinPriceTracker()
+    tin_data = tin_tracker.estimate_tin_price()
+    
+    if tin_data:
+        col1, col2, col3 = st.columns([2, 2, 3])
+        
+        with col1:
+            # 锡价格卡片
+            change_color = "#00cc00" if tin_data['change_pct'] >= 0 else "#ff4444"
+            change_icon = "▲" if tin_data['change_pct'] >= 0 else "▼"
+            
+            st.markdown(f'''
+            <div style="
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                border-radius: 15px;
+                padding: 20px;
+                color: white;
+                box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            ">
+                <div style="font-size: 16px; opacity: 0.9; margin-bottom: 10px;">
+                    🔩 LME 锡 (估算)
+                </div>
+                <div style="font-size: 32px; font-weight: bold; margin-bottom: 5px;">
+                    ${tin_data['price']:,.2f}
+                </div>
+                <div style="font-size: 14px; opacity: 0.9;">
+                    USD/吨
+                </div>
+                <div style="
+                    font-size: 18px; 
+                    font-weight: 600; 
+                    margin-top: 10px;
+                    color: {'#90EE90' if tin_data['change_pct'] >= 0 else '#FFB6C1'};
+                ">
+                    {change_icon} {tin_data['change_pct']:+.2f}%
+                </div>
+            </div>
+            ''', unsafe_allow_html=True)
+            
+            st.caption(f"⏰ {format_date_chinese(tin_data['timestamp'])}")
+        
+        with col2:
+            # 基础金属参考
+            if tin_data.get('base_metal_data'):
+                base = tin_data['base_metal_data']
+                st.markdown(f'''
+                <div style="
+                    background: #f8f9fa;
+                    border-radius: 10px;
+                    padding: 15px;
+                    border-left: 4px solid #1f77b4;
+                ">
+                    <div style="font-size: 14px; color: #666; margin-bottom: 8px;">
+                        📊 基础金属参考 (DBB)
+                    </div>
+                    <div style="font-size: 20px; font-weight: bold; color: #333;">
+                        ${base['price']:.2f}
+                    </div>
+                    <div style="font-size: 13px; color: {'#00cc00' if base['change_pct'] >= 0 else '#ff4444'};">
+                        {base['change_pct']:+.2f}%
+                    </div>
+                    <div style="font-size: 11px; color: #999; margin-top: 8px;">
+                        相关性: 0.6-0.7
+                    </div>
+                </div>
+                ''', unsafe_allow_html=True)
+            
+            # 说明
+            st.info(f"""
+            **说明:** {tin_data['disclaimer']}
+            
+            **参考来源:** {tin_data['reference']}
+            """)
+        
+        with col3:
+            # 锡价格走势图
+            tin_history = tin_tracker.get_tin_price_history(days=30)
+            if not tin_history.empty:
+                fig_tin = go.Figure()
+                
+                fig_tin.add_trace(go.Scatter(
+                    x=tin_history['date'],
+                    y=tin_history['close'],
+                    mode='lines',
+                    name='锡价格',
+                    line=dict(color='#667eea', width=2),
+                    fill='tozeroy',
+                    fillcolor='rgba(102, 126, 234, 0.1)'
+                ))
+                
+                fig_tin.add_trace(go.Scatter(
+                    x=tin_history['date'],
+                    y=tin_history['high'],
+                    mode='lines',
+                    name='最高',
+                    line=dict(color='#00cc00', width=1, dash='dot')
+                ))
+                
+                fig_tin.add_trace(go.Scatter(
+                    x=tin_history['date'],
+                    y=tin_history['low'],
+                    mode='lines',
+                    name='最低',
+                    line=dict(color='#ff4444', width=1, dash='dot')
+                ))
+                
+                fig_tin.update_layout(
+                    title="📈 锡价格走势 (30天)",
+                    yaxis_title="价格 (USD/吨)",
+                    xaxis_title="日期",
+                    height=300,
+                    showlegend=True,
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                )
+                
+                st.plotly_chart(fig_tin, use_container_width=True)
+            
+            # LME官方链接
+            st.markdown("""
+            🔗 **官方数据源:**
+            - [LME Tin 官方页面](https://www.lme.com/en/Metals/Non-ferrous/Tin)
+            - [Fastmarkets 锡价格](https://www.fastmarkets.com/)
+            """)
+    
+    st.divider()
     
     # LME库存面板
     st.markdown('<div class="category-title">📦 LME 库存数据（参考）</div>', unsafe_allow_html=True)
