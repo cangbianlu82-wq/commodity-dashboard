@@ -24,6 +24,7 @@ from utils import (
 )
 from tin_data import TinPriceTracker
 from jkm_data import JKMTracker
+from sh_tin_data import SHTinTracker
 
 # 页面配置
 st.set_page_config(
@@ -452,6 +453,183 @@ if page == "📊 实时监控":
             🔗 **官方数据源:**
             - [LME Tin 官方页面](https://www.lme.com/en/Metals/Non-ferrous/Tin)
             - [Fastmarkets 锡价格](https://www.fastmarkets.com/)
+            """)
+    
+    st.divider()
+    
+    # ===== 沪锡 (SHFE Tin) 专属监控面板 =====
+    st.markdown('<div class="category-title">🇨🇳 沪锡 (SHFE) 专项监控</div>', unsafe_allow_html=True)
+    
+    # 初始化沪锡追踪器
+    sh_tin_tracker = SHTinTracker()
+    sh_tin_data = sh_tin_tracker.estimate_sh_tin_price()
+    
+    if sh_tin_data:
+        col1, col2, col3 = st.columns([2, 2, 3])
+        
+        with col1:
+            # 沪锡价格卡片
+            change_color = "#00cc00" if sh_tin_data['change_pct'] >= 0 else "#ff4444"
+            change_icon = "▲" if sh_tin_data['change_pct'] >= 0 else "▼"
+            
+            st.markdown(f'''
+            <div style="
+                background: linear-gradient(135deg, #e53935 0%, #e35d5b 100%);
+                border-radius: 15px;
+                padding: 20px;
+                color: white;
+                box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            ">
+                <div style="font-size: 16px; opacity: 0.9; margin-bottom: 10px;">
+                    🇨🇳 沪锡 SN (估算)
+                </div>
+                <div style="font-size: 28px; font-weight: bold; margin-bottom: 5px;">
+                    ¥{sh_tin_data['price']:,.0f}
+                </div>
+                <div style="font-size: 14px; opacity: 0.9;">
+                    元/吨
+                </div>
+                <div style="
+                    font-size: 18px; 
+                    font-weight: 600; 
+                    margin-top: 10px;
+                    color: {'#90EE90' if sh_tin_data['change_pct'] >= 0 else '#FFB6C1'};
+                ">
+                    {change_icon} {sh_tin_data['change_pct']:+.2f}%
+                </div>
+            </div>
+            ''', unsafe_allow_html=True)
+            
+            st.caption(f"⏰ {format_date_chinese(sh_tin_data['timestamp'])}")
+            
+            # 日内数据
+            st.markdown(f"""
+            **日内最高:** ¥{sh_tin_data['high']:,.0f}  
+            **日内最低:** ¥{sh_tin_data['low']:,.0f}  
+            **昨收:** ¥{sh_tin_data['prev_close']:,.0f}
+            """)
+        
+        with col2:
+            # 汇率和参考数据
+            st.markdown(f"""
+            <div style="
+                background: #f8f9fa;
+                border-radius: 10px;
+                padding: 15px;
+                border-left: 4px solid #e53935;
+            ">
+                <div style="font-size: 14px; color: #666; margin-bottom: 12px;">
+                    💱 汇率与参考
+                </div>
+                <div style="margin-bottom: 10px;">
+                    <span style="font-size: 13px; color: #999;">USD/CNY:</span>
+                    <span style="font-size: 16px; font-weight: 600;">{sh_tin_data['cny_rate']:.4f}</span>
+                </div>
+                <div style="margin-bottom: 10px;">
+                    <span style="font-size: 13px; color: #999;">LME参考:</span>
+                    <span style="font-size: 16px; font-weight: 600;">${sh_tin_data['reference_lme']:,.0f}</span>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+            
+            # 中国有色金属ETF
+            if sh_tin_data.get('china_etf'):
+                etf = sh_tin_data['china_etf']
+                etf_color = '#00cc00' if etf['change_pct'] >= 0 else '#ff4444'
+                st.markdown(f"""
+                <div style="
+                    background: #fff3e0;
+                    border-radius: 10px;
+                    padding: 12px;
+                    margin-top: 10px;
+                    border-left: 4px solid #ff9800;
+                ">
+                    <div style="font-size: 12px; color: #666;">
+                        📊 中国有色金属ETF
+                    </div>
+                    <div style="font-size: 16px; font-weight: 600;">
+                        ¥{etf['price']:.3f}
+                    </div>
+                    <div style="color: {etf_color}; font-size: 13px;">
+                        {etf['change_pct']:+.2f}%
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            # 合约信息
+            with st.expander("📋 合约信息"):
+                contract = sh_tin_data['contract']
+                st.write(f"**交易所:** {contract['exchange']}")
+                st.write(f"**交易单位:** {contract['contract_size']}吨/手")
+                st.write(f"**最小变动:** {contract['min_price_tick']}元/吨")
+                st.write(f"**交易时间:** 09:00-11:30, 13:30-15:00")
+            
+            # 说明
+            st.info(f"""
+            **说明:** {sh_tin_data['disclaimer']}
+            
+            **计算方式:** {sh_tin_data['calculation_method']}
+            """)
+        
+        with col3:
+            # 沪锡价格走势图
+            sh_tin_history = sh_tin_tracker.get_price_history(days=30)
+            if not sh_tin_history.empty:
+                fig_sh_tin = go.Figure()
+                
+                # K线数据准备
+                fig_sh_tin.add_trace(go.Candlestick(
+                    x=sh_tin_history['date'],
+                    open=sh_tin_history['open'],
+                    high=sh_tin_history['high'],
+                    low=sh_tin_history['low'],
+                    close=sh_tin_history['close'],
+                    name='沪锡K线',
+                    increasing_line_color='#e53935',
+                    decreasing_line_color='#00cc00'
+                ))
+                
+                fig_sh_tin.update_layout(
+                    title="📈 沪锡价格走势 (30天)",
+                    yaxis_title="价格 (元/吨)",
+                    xaxis_title="日期",
+                    height=350,
+                    xaxis_rangeslider_visible=False,
+                )
+                
+                # 设置中文日期格式
+                fig_sh_tin.update_xaxes(
+                    tickformat="%m月%d日",
+                    hoverformat="%Y年%m月%d日"
+                )
+                
+                st.plotly_chart(fig_sh_tin, use_container_width=True)
+                
+                # 成交量
+                fig_vol_sh = go.Figure()
+                fig_vol_sh.add_trace(go.Bar(
+                    x=sh_tin_history['date'],
+                    y=sh_tin_history['volume'],
+                    name='成交量',
+                    marker_color='rgba(229, 57, 53, 0.6)'
+                ))
+                fig_vol_sh.update_layout(
+                    title="📊 成交量",
+                    height=150,
+                    showlegend=False,
+                    margin=dict(l=40, r=20, t=30, b=20)
+                )
+                fig_vol_sh.update_xaxes(
+                    tickformat="%m月%d日"
+                )
+                st.plotly_chart(fig_vol_sh, use_container_width=True)
+            
+            # 官方数据源链接
+            st.markdown("""
+            🔗 **官方数据源:**
+            - [上海期货交易所](https://www.shfe.com.cn/)
+            - [新浪财经-沪锡](https://finance.sina.com.cn/futures/quotes/SN.shtml)
+            - [东方财富-沪锡](https://quote.eastmoney.com/qihuo/SN.html)
             """)
     
     st.divider()
