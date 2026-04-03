@@ -8,7 +8,8 @@ import yfinance as yf
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
-import requests
+import time
+import random
 
 # 商品代码映射（Yahoo Finance期货代码）
 COMMODITY_SYMBOLS = {
@@ -93,41 +94,65 @@ class CommodityDataFetcher:
     def __init__(self):
         self.cache = {}
         self.cache_time = None
-        self.cache_duration = 60  # 缓存60秒
+        self.cache_duration = 120  # 缓存120秒（2分钟）
+        self.request_delay = 0.5   # 请求间隔0.5秒
+        self.last_request_time = 0
     
-    def get_current_price(self, symbol: str) -> Optional[Dict]:
-        """获取当前价格"""
-        try:
-            ticker = yf.Ticker(symbol)
-            info = ticker.info
-            history = ticker.history(period="5d")
-            
-            if history.empty:
-                return None
-            
-            current_price = history['Close'].iloc[-1]
-            prev_close = history['Close'].iloc[-2] if len(history) > 1 else current_price
-            change = current_price - prev_close
-            change_pct = (change / prev_close) * 100 if prev_close != 0 else 0
-            
-            return {
-                "price": round(current_price, 4),
-                "change": round(change, 4),
-                "change_pct": round(change_pct, 2),
-                "prev_close": round(prev_close, 4),
-                "high": round(history['High'].iloc[-1], 4),
-                "low": round(history['Low'].iloc[-1], 4),
-                "volume": int(history['Volume'].iloc[-1]),
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "currency": "USD",
-            }
-        except Exception as e:
-            print(f"Error fetching {symbol}: {e}")
-            return None
+    def _rate_limit(self):
+        """请求限流，避免触发API限制"""
+        current_time = time.time()
+        elapsed = current_time - self.last_request_time
+        if elapsed < self.request_delay:
+            time.sleep(self.request_delay - elapsed)
+        self.last_request_time = time.time()
+    
+    def get_current_price(self, symbol: str, retries: int = 3) -> Optional[Dict]:
+        """获取当前价格（带重试机制）"""
+        for attempt in range(retries):
+            try:
+                # 限流
+                self._rate_limit()
+                
+                ticker = yf.Ticker(symbol)
+                history = ticker.history(period="5d")
+                
+                if history.empty:
+                    return None
+                
+                current_price = history['Close'].iloc[-1]
+                prev_close = history['Close'].iloc[-2] if len(history) > 1 else current_price
+                change = current_price - prev_close
+                change_pct = (change / prev_close) * 100 if prev_close != 0 else 0
+                
+                return {
+                    "price": round(current_price, 4),
+                    "change": round(change, 4),
+                    "change_pct": round(change_pct, 2),
+                    "prev_close": round(prev_close, 4),
+                    "high": round(history['High'].iloc[-1], 4),
+                    "low": round(history['Low'].iloc[-1], 4),
+                    "volume": int(history['Volume'].iloc[-1]),
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "currency": "USD",
+                }
+            except Exception as e:
+                error_msg = str(e)
+                if "Too Many Requests" in error_msg or "Rate limited" in error_msg:
+                    wait_time = (attempt + 1) * 2 + random.uniform(0, 1)
+                    print(f"Rate limited for {symbol}, waiting {wait_time:.1f}s...")
+                    time.sleep(wait_time)
+                    continue
+                else:
+                    print(f"Error fetching {symbol}: {e}")
+                    return None
+        
+        print(f"Failed to fetch {symbol} after {retries} retries")
+        return None
     
     def get_historical_data(self, symbol: str, period: str = "1mo") -> Optional[pd.DataFrame]:
         """获取历史数据"""
         try:
+            self._rate_limit()
             ticker = yf.Ticker(symbol)
             hist = ticker.history(period=period)
             return hist
@@ -199,10 +224,10 @@ def get_lme_inventory_mock() -> pd.DataFrame:
 def get_usd_cny_rate() -> float:
     """获取美元兑人民币汇率"""
     try:
-        ticker = yf.Ticker("CNY=X")
-        hist = ticker.history(period="1d")
-        if not hist.empty:
-            return round(hist['Close'].iloc[-1], 4)
+        fetcher = CommodityDataFetcher()
+        data = fetcher.get_current_price("CNY=X")
+        if data:
+            return round(data['price'], 4)
     except:
         pass
     return 7.25  # 默认值
@@ -223,3 +248,13 @@ if __name__ == "__main__":
     if gold_data:
         print(f"黄金: ${gold_data['current']['price']}")
         print(f"变化: {gold_data['current']['change_pct']}%")
+    
+    print("\n=== 测试获取铜数据 ===")
+    copper_data = fetcher.get_price_with_history("铜")
+    if copper_data:
+        print(f"铜: ${copper_data['current']['price']}")
+        print(f"变化: {copper_data['current']['change_pct']}%")
+    
+    print("\n=== 支持的监控分类 ===")
+    for cat, items in CATEGORIES.items():
+        print(f'{cat}: {len(items)} 个品种')
